@@ -54,8 +54,22 @@ export default function App() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [tickerIndex, setTickerIndex] = useState(0);
 
-  const [cartDomains, setCartDomains] = useState([]);
-  const [history, setHistory] = useState([]);
+  const [cartDomains, setCartDomains] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tldscout_cart') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+  const [history, setHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('tldscout_history') || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
   const [logs, setLogs] = useState([]);
   const [toasts, setToasts] = useState([]);
 
@@ -90,6 +104,22 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('tldscout_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('tldscout_cart', JSON.stringify(cartDomains));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cartDomains]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('tldscout_history', JSON.stringify(history.slice(0, 25)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [history]);
 
   // 1-second live countdown clock for Deals & Flash Notification Banner
   useEffect(() => {
@@ -252,20 +282,20 @@ export default function App() {
 
       try {
         const { data } = await ApiClient.getCart();
-        if (Array.isArray(data.items)) {
+        if (Array.isArray(data.items) && data.items.length > 0) {
           setCartDomains(data.items.map((i) => i.domain));
         }
       } catch {
-        // Ignore
+        // Keep localStorage cart
       }
 
       try {
         const { data } = await ApiClient.getHistory();
-        if (Array.isArray(data.items)) {
+        if (Array.isArray(data.items) && data.items.length > 0) {
           setHistory(data.items);
         }
       } catch {
-        // Ignore
+        // Keep localStorage history
       }
 
       try {
