@@ -1,0 +1,6 @@
+node_modules/
+client/dist/
+.wrangler/
+.env
+server/data/*.json
+*.log
