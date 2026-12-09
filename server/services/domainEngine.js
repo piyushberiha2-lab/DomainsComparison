@@ -849,60 +849,64 @@ export async function fetchSpaceshipPricing(
     const normalized = {};
     let firstError = null;
 
-    await Promise.all(
-      tlds.map(async (ext) => {
-        const cleanExt = ext.toLowerCase().replace(/^\.+/, '');
-        const probe = `tldscout-price-probe-${cleanExt.replace(/\./g, '-')}.${cleanExt}`;
-        const res = await fetchJsonWithTimeout(
-          `https://spaceship.dev/api/v1/domains/${encodeURIComponent(probe)}/pricing`,
-          {
-            headers: {
-              Accept: 'application/json',
-              'X-API-Key': apiKey,
-              'X-API-Secret': apiSecret
-            }
-          },
-          8000
-        ).catch(() => null);
+    const fetchOneTld = async (ext) => {
+      const cleanExt = ext.toLowerCase().replace(/^\.+/, '');
+      const probe = `tldscout-price-probe-${cleanExt.replace(/\./g, '-')}.${cleanExt}`;
+      const url = `https://spaceship.dev/api/v1/domains/${encodeURIComponent(probe)}/pricing`;
+      const headers = {
+        Accept: 'application/json',
+        'X-API-Key': apiKey,
+        'X-API-Secret': apiSecret
+      };
 
-        if (!res?.ok || !res.json?.prices) {
-          if (!firstError) {
-            firstError = res?.json?.detail || `Spaceship API returned status ${res?.status || 502}`;
-          }
-          return;
+      let res = await fetchJsonWithTimeout(url, { headers }, 8000).catch(() => null);
+      if (res?.status === 429 || !res?.ok) {
+        await new Promise((r) => setTimeout(r, 250));
+        res = await fetchJsonWithTimeout(url, { headers }, 8000).catch(() => null);
+      }
+
+      if (!res?.ok || !res.json?.prices) {
+        if (!firstError) {
+          firstError = res?.json?.detail || `Spaceship API returned status ${res?.status || 502}`;
         }
+        return;
+      }
 
-        const regEntry = res.json.prices.register?.[0];
-        const renEntry = res.json.prices.renew?.[0];
-        const transEntry = res.json.prices.transfer?.[0];
+      const regEntry = res.json.prices.register?.[0];
+      const renEntry = res.json.prices.renew?.[0];
+      const transEntry = res.json.prices.transfer?.[0];
 
-        const regFinalRaw = parsePrice(regEntry?.priceInDefaultCurrency?.finalPrice?.amount);
-        const regRegularRaw = parsePrice(regEntry?.priceInDefaultCurrency?.regularPrice?.amount);
-        const renFinalRaw = parsePrice(renEntry?.priceInDefaultCurrency?.finalPrice?.amount);
-        const transFinalRaw = parsePrice(transEntry?.priceInDefaultCurrency?.finalPrice?.amount);
+      const regFinalRaw = parsePrice(regEntry?.priceInDefaultCurrency?.finalPrice?.amount);
+      const regRegularRaw = parsePrice(regEntry?.priceInDefaultCurrency?.regularPrice?.amount);
+      const renFinalRaw = parsePrice(renEntry?.priceInDefaultCurrency?.finalPrice?.amount);
+      const transFinalRaw = parsePrice(transEntry?.priceInDefaultCurrency?.finalPrice?.amount);
 
-        const regYears = Number(regEntry?.period?.value || 1);
-        const renYears = Number(renEntry?.period?.value || 1);
+      const regYears = Number(regEntry?.period?.value || 1);
+      const renYears = Number(renEntry?.period?.value || 1);
 
-        if (!Number.isFinite(regFinalRaw) || !Number.isFinite(renFinalRaw) || regFinalRaw <= 0) return;
+      if (!Number.isFinite(regFinalRaw) || !Number.isFinite(renFinalRaw) || regFinalRaw <= 0) return;
 
-        const firstPerYear = Number((regFinalRaw / Math.max(1, regYears)).toFixed(2));
-        const regularPerYear = Number.isFinite(regRegularRaw)
-          ? Number((regRegularRaw / Math.max(1, regYears)).toFixed(2))
-          : firstPerYear;
-        const renewPerYear = Number((renFinalRaw / Math.max(1, renYears)).toFixed(2));
+      const firstPerYear = Number((regFinalRaw / Math.max(1, regYears)).toFixed(2));
+      const regularPerYear = Number.isFinite(regRegularRaw)
+        ? Number((regRegularRaw / Math.max(1, regYears)).toFixed(2))
+        : firstPerYear;
+      const renewPerYear = Number((renFinalRaw / Math.max(1, renYears)).toFixed(2));
 
-        normalized[`.${cleanExt}`] = {
-          first: firstPerYear,
-          standardFirst: firstPerYear,
-          regularFirst: regularPerYear,
-          condPromo: null,
-          renew: renewPerYear,
-          transfer: Number.isFinite(transFinalRaw) ? Number(transFinalRaw.toFixed(2)) : null,
-          code: firstPerYear < regularPerYear ? 'LIVE-SALE' : 'Live API Rate'
-        };
-      })
-    );
+      normalized[`.${cleanExt}`] = {
+        first: firstPerYear,
+        standardFirst: firstPerYear,
+        regularFirst: regularPerYear,
+        condPromo: null,
+        renew: renewPerYear,
+        transfer: Number.isFinite(transFinalRaw) ? Number(transFinalRaw.toFixed(2)) : null,
+        code: firstPerYear < regularPerYear ? 'LIVE-SALE' : 'Live API Rate'
+      };
+    };
+
+    // Process in batches of 2 so Cloudflare Workers' 6-connection limit and Spaceship rate limits are respected
+    for (let i = 0; i < tlds.length; i += 2) {
+      await Promise.all(tlds.slice(i, i + 2).map((ext) => fetchOneTld(ext)));
+    }
 
     const latencyMs = Math.round(performance.now() - t0);
     const count = Object.keys(normalized).length;
